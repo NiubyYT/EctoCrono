@@ -7,7 +7,7 @@ Cronómetro ligero y siempre visible para **Phasmophobia**: mide cacerías, el t
 - **No estorba:** se dibuja encima del juego y los clics lo atraviesan. Solo se puede mover cuando lo desbloqueas desde su ícono en la bandeja de Windows (junto al reloj).
 - **Teclas globales que no se roban la tecla:** el juego la sigue recibiendo. Funcionan aunque estés corriendo (Mayús) o agachado (Ctrl).
 - **Configurable:** temporizadores propios, cuenta hacia arriba o regresiva, marcas, colores, tamaño, fuente, opacidad, sonidos.
-- **Ligero:** un solo `.exe` de ~300 KB, sin instalar nada, ~19 MB de RAM, dibuja por procesador (no usa la tarjeta de video) y solo cuando cambia un número.
+- **Ligero:** un solo `.exe` (~4 MB), sin instalar nada. Mientras juegas usa ~19 MB de RAM, dibuja por procesador (no usa la tarjeta de video) y solo cuando cambia un número. La ventana de configuración es un proceso aparte que solo existe mientras está abierta.
 
 ## Descargar
 
@@ -30,9 +30,10 @@ Baja `EctoCrono.exe` de la [última versión](https://github.com/NiubyYT/EctoCro
 
 ## Configuración
 
-<p align="center"><img src="docs/configuracion.png" width="560" alt="Ventana de configuración"></p>
+<p align="center"><img src="docs/configuracion.png" width="49%" alt="Temporizadores"> <img src="docs/apariencia.png" width="49%" alt="Apariencia"></p>
 
-- **Marcas** (cronómetros): `segundos=texto` separadas por comas, por ejemplo `60=Demon, 90=Normal, 180=Spirit`. También acepta `1:30=Normal`.
+- **Marcas** (cronómetros): avisan cuando pasa cierto tiempo, por ejemplo 60 s «Demon», 90 s «Normal», 180 s «Spirit».
+- **Teclas:** pulsa el botón de la tecla y luego la tecla que quieras (Esc cancela).
 - **Al detener o terminar, iniciar:** encadena temporizadores (cacería → enfriamiento).
 - **Mover en pantalla:** desbloquea el cronómetro para arrastrarlo; la rueda del mouse cambia el tamaño.
 - **Ocultar de capturas:** OBS, Discord y las capturas de pantalla no lo ven (útil si ya tienes tu propio cronómetro en el directo).
@@ -54,7 +55,7 @@ Requiere [Rust](https://rustup.rs) y las herramientas de compilación de Visual 
 cargo build --release
 ```
 
-El ejecutable queda en `target\release\ectocrono.exe`. Hecho con Win32 + GDI+ a través de [`windows-sys`](https://crates.io/crates/windows-sys); sin Electron ni navegador incrustado.
+El ejecutable queda en `target\release\ectocrono.exe`. El cronómetro usa Win32 + GDI+ a través de [`windows-sys`](https://crates.io/crates/windows-sys); la configuración, [egui](https://github.com/emilk/egui). Sin Electron ni navegador incrustado.
 
 ---
 

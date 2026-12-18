@@ -22,7 +22,7 @@ pub enum Kind {
     Down,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TimerCfg {
     pub name: String,
     pub kind: Kind,
@@ -56,7 +56,7 @@ impl Default for TimerCfg {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub timers: Vec<TimerCfg>,
     pub x: i32,

@@ -8,7 +8,7 @@
 
 mod config;
 mod overlay;
-mod settings;
+mod ui;
 mod util;
 
 use config::{Config, Kind};
@@ -27,7 +27,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 pub const APP_NAME: &str = "EctoCrono";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const REPO_URL: &str = "https://github.com/NiubyYT/EctoCrono";
-const MAIN_CLASS: &str = "EctoCronoMain";
+use util::MAIN_CLASS;
 
 pub const WM_APP_TRAY: u32 = WM_APP + 1;
 pub const WM_APP_KEY: u32 = WM_APP + 2;
@@ -241,6 +241,25 @@ fn tick() {
     }
 }
 
+/// La configuración cambió en el archivo (la guardó la ventana de configuración).
+fn reload_config() {
+    let new = config::load();
+    with(|a| {
+        // Conserva lo que esté corriendo si el temporizador sigue siendo del mismo tipo.
+        let old: Vec<_> = a.cfg.timers.iter().map(|t| (t.name.clone(), t.kind)).collect();
+        let mut run = vec![Run::default(); new.timers.len()];
+        for (i, t) in new.timers.iter().enumerate() {
+            if let Some(j) = old.iter().position(|(n, k)| *n == t.name && *k == t.kind) {
+                run[i] = a.run[j];
+            }
+        }
+        a.run = run;
+        a.cfg = new;
+    });
+    timers_changed();
+    ensure_ticking();
+}
+
 pub fn save_config() {
     let cfg = with(|a| a.cfg.clone());
     config::save(&cfg);
@@ -256,7 +275,6 @@ pub fn set_edit(on: bool) {
     with(|a| a.edit = on);
     overlay::set_click_through(!on);
     overlay::refresh(true);
-    settings::sync_edit_button();
     if !on {
         save_config();
     }
@@ -274,28 +292,7 @@ pub fn timers_changed() {
 
 // ---------- Teclas globales ----------
 
-/// Las teclas del teclado numérico con Bloq Num apagado (o con Mayús, al correr en el juego)
-/// llegan como flechas/Inicio/Fin. Las devolvemos a su número para que el atajo funcione igual.
-pub fn norm_vk(vk: u32, extended: bool) -> u32 {
-    if extended {
-        return vk;
-    }
-    let n = match vk as u16 {
-        VK_INSERT => 0,
-        VK_END => 1,
-        VK_DOWN => 2,
-        VK_NEXT => 3,
-        VK_LEFT => 4,
-        VK_CLEAR => 5,
-        VK_RIGHT => 6,
-        VK_HOME => 7,
-        VK_UP => 8,
-        VK_PRIOR => 9,
-        VK_DELETE => return VK_DECIMAL as u32,
-        _ => return vk,
-    };
-    VK_NUMPAD0 as u32 + n
-}
+use util::norm_vk;
 
 fn hk_match(hk: u16, vk: u32, mods: u8) -> bool {
     if hk == 0 {
@@ -308,10 +305,22 @@ fn hk_match(hk: u16, vk: u32, mods: u8) -> bool {
     hv == vk && (need == 0 || need == mods)
 }
 
+fn config_in_front() -> bool {
+    let mut buf = [0u16; 64];
+    let n = unsafe { GetWindowTextW(GetForegroundWindow(), buf.as_mut_ptr(), 64) };
+    n > 0 && util::from_w(&buf) == util::CONFIG_TITLE
+}
+
+/// Abre la ventana de configuración (otro proceso que solo vive mientras está abierta).
+pub fn open_config() {
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::process::Command::new(exe).arg("--config").spawn();
+    }
+}
+
 fn on_key(vk: u32, mods: u8) {
-    let s = settings::hwnd();
-    if !s.is_null() && unsafe { GetForegroundWindow() } == s {
-        return; // se está escribiendo una tecla en la configuración
+    if config_in_front() {
+        return; // se está asignando una tecla en la configuración
     }
     let acts = with(|a| {
         let mut acts = vec![];
@@ -374,38 +383,6 @@ unsafe extern "system" fn kb_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
     unsafe { CallNextHookEx(null_mut(), code, wp, lp) }
 }
 
-/// Nombre legible de una tecla («Num 1», «Ctrl+F5»).
-pub fn hotkey_name(hk: u16) -> String {
-    if hk == 0 {
-        return String::new();
-    }
-    let mods = (hk >> 8) as u32;
-    let vk = (hk & 0xFF) as u32;
-    let mut s = String::new();
-    if mods & HOTKEYF_CONTROL != 0 {
-        s += "Ctrl+";
-    }
-    if mods & HOTKEYF_ALT != 0 {
-        s += "Alt+";
-    }
-    if mods & HOTKEYF_SHIFT != 0 {
-        s += "Mayús+";
-    }
-    let sc = unsafe { MapVirtualKeyW(vk, MAPVK_VK_TO_VSC) };
-    let mut lp = (sc << 16) as i32;
-    if mods & HOTKEYF_EXT != 0 {
-        lp |= 1 << 24;
-    }
-    let mut buf = [0u16; 64];
-    let n = unsafe { GetKeyNameTextW(lp, buf.as_mut_ptr(), 64) };
-    if n > 0 {
-        s += &util::from_w(&buf);
-    } else {
-        s += &format!("0x{vk:02X}");
-    }
-    s
-}
-
 // ---------- Bandeja ----------
 
 fn copy_w(dst: &mut [u16], s: &str) {
@@ -454,7 +431,7 @@ fn tray_del(h: HWND) {
 pub fn show_menu(pt: POINT) {
     let (visible, edit, ktoggle, kstop) = with(|a| (a.cfg.visible, a.edit, a.cfg.key_toggle, a.cfg.key_stop_all));
     let with_key = |label: &str, k: u16| {
-        if k == 0 { label.to_string() } else { format!("{label}\t{}", hotkey_name(k)) }
+        if k == 0 { label.to_string() } else { format!("{label}\t{}", util::key_label(k)) }
     };
     unsafe {
         let m = CreatePopupMenu();
@@ -488,14 +465,10 @@ fn menu_command(id: usize) {
             let e = with(|a| a.edit);
             set_edit(!e)
         }
-        ID_SETTINGS => settings::open(),
+        ID_SETTINGS => open_config(),
         ID_STOPALL => do_actions(&[Act::StopAll]),
         ID_GITHUB => open_url(REPO_URL),
         ID_EXIT => unsafe {
-            let s = settings::hwnd();
-            if !s.is_null() {
-                DestroyWindow(s);
-            }
             DestroyWindow(main_hwnd());
         },
         _ => {}
@@ -515,7 +488,7 @@ unsafe extern "system" fn main_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
                     let pt = POINT { x: (wp & 0xFFFF) as i16 as i32, y: ((wp >> 16) & 0xFFFF) as i16 as i32 };
                     show_menu(pt);
                 }
-                NIN_SELECT | NIN_KEYSELECT_ => settings::open(),
+                NIN_SELECT | NIN_KEYSELECT_ => open_config(),
                 _ => {}
             }
             0
@@ -528,8 +501,25 @@ unsafe extern "system" fn main_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
             on_key(wp as u32, lp as u8);
             0
         }
+        util::WM_APP_RELOAD => {
+            reload_config();
+            0
+        }
+        util::WM_APP_EDIT => {
+            let cur = with(|a| a.edit);
+            let on = match wp { 0 => false, 1 => true, _ => !cur };
+            if on != cur {
+                set_edit(on);
+            }
+            on as LRESULT
+        }
+        util::WM_APP_QUERY => with(|a| a.edit) as LRESULT,
+        util::WM_APP_TEST => {
+            timer_start(wp);
+            0
+        }
         WM_APP_OPEN => {
-            settings::open();
+            open_config();
             0
         }
         WM_ENDSESSION => {
@@ -550,6 +540,10 @@ unsafe extern "system" fn main_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
 }
 
 fn main() {
+    if std::env::args().any(|a| a == "--config") {
+        ui::run();
+        return;
+    }
     unsafe {
         let hinst = hinstance();
         let mutex = w("Local\\EctoCrono.Instance");
@@ -609,15 +603,11 @@ fn main() {
             );
         }
         if first_run || std::env::args().any(|a| a == "--settings") {
-            settings::open();
+            open_config();
         }
 
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
-            let s = settings::hwnd();
-            if !s.is_null() && IsDialogMessageW(s, &msg) != 0 {
-                continue;
-            }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }

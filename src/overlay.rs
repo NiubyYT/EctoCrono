@@ -444,7 +444,7 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRES
             });
             if changed == Some(true) {
                 refresh(true);
-                crate::settings::sync_general();
+                crate::save_config();
             }
             0
         }

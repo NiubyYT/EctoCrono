@@ -40,3 +40,7 @@ sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
 img.resize((256, 256), Image.LANCZOS).save(out, sizes=[(s, s) for s in sizes])
 img.resize((512, 512), Image.LANCZOS).save(out.with_name("ectocrono.png"))
 print("ok", out)
+
+# Ícono en bruto (RGBA 64x64) para la ventana de configuración.
+small = img.resize((64, 64), Image.LANCZOS)
+out.with_name("icon64.rgba").write_bytes(small.tobytes())

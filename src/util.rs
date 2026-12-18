@@ -81,3 +81,127 @@ pub fn play(kind: Beep) {
         );
     }
 }
+
+// ---------- Compartido entre el cronómetro y la ventana de configuración ----------
+
+use windows_sys::Win32::System::Registry::{
+    HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
+};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+
+pub const MAIN_CLASS: &str = "EctoCronoMain";
+/// Título exacto de la ventana de configuración (el cronómetro ignora sus teclas mientras está al frente).
+pub const CONFIG_TITLE: &str = "EctoCrono · Configuración";
+
+pub const WM_APP_RELOAD: u32 = 0x8000 + 4;
+pub const WM_APP_EDIT: u32 = 0x8000 + 5;
+pub const WM_APP_TEST: u32 = 0x8000 + 6;
+pub const WM_APP_QUERY: u32 = 0x8000 + 7;
+
+// Banderas del byte alto de una tecla guardada.
+pub const HK_SHIFT: u16 = 1;
+pub const HK_CTRL: u16 = 2;
+pub const HK_ALT: u16 = 4;
+pub const HK_EXT: u16 = 8;
+
+/// Las teclas del teclado numérico con Bloq Num apagado (o con Mayús, al correr en el juego)
+/// llegan como flechas/Inicio/Fin. Las devolvemos a su número para que el atajo funcione igual.
+pub fn norm_vk(vk: u32, extended: bool) -> u32 {
+    if extended {
+        return vk;
+    }
+    let n = match vk as u16 {
+        VK_INSERT => 0,
+        VK_END => 1,
+        VK_DOWN => 2,
+        VK_NEXT => 3,
+        VK_LEFT => 4,
+        VK_CLEAR => 5,
+        VK_RIGHT => 6,
+        VK_HOME => 7,
+        VK_UP => 8,
+        VK_PRIOR => 9,
+        VK_DELETE => return VK_DECIMAL as u32,
+        _ => return vk,
+    };
+    VK_NUMPAD0 as u32 + n
+}
+
+/// Nombre legible: «Num 1», «Ctrl + F5», «Re Pág».
+pub fn key_label(hk: u16) -> String {
+    if hk == 0 {
+        return "Sin asignar".into();
+    }
+    let mods = hk >> 8;
+    let vk = norm_vk((hk & 0xFF) as u32, mods & HK_EXT != 0);
+    let mut s = String::new();
+    if mods & HK_CTRL != 0 {
+        s += "Ctrl + ";
+    }
+    if mods & HK_ALT != 0 {
+        s += "Alt + ";
+    }
+    if mods & HK_SHIFT != 0 {
+        s += "Mayús + ";
+    }
+    let name = match vk {
+        0x60..=0x69 => format!("Num {}", vk - 0x60),
+        0x6A => "Num *".into(),
+        0x6B => "Num +".into(),
+        0x6D => "Num -".into(),
+        0x6E => "Num .".into(),
+        0x6F => "Num /".into(),
+        0x70..=0x87 => format!("F{}", vk - 0x6F),
+        0x30..=0x39 | 0x41..=0x5A => char::from(vk as u8).to_string(),
+        0x20 => "Espacio".into(),
+        _ => {
+            let sc = unsafe { MapVirtualKeyW(vk, MAPVK_VK_TO_VSC) };
+            let mut lp = (sc << 16) as i32;
+            if mods & HK_EXT != 0 {
+                lp |= 1 << 24;
+            }
+            let mut buf = [0u16; 64];
+            if unsafe { GetKeyNameTextW(lp, buf.as_mut_ptr(), 64) } > 0 {
+                title_case(&from_w(&buf))
+            } else {
+                format!("Tecla 0x{vk:02X}")
+            }
+        }
+    };
+    s + &name
+}
+
+fn title_case(s: &str) -> String {
+    s.to_lowercase()
+        .split(' ')
+        .map(|w| {
+            let mut c = w.chars();
+            c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+
+pub fn startup_enabled() -> bool {
+    let (k, v) = (w(RUN_KEY), w("EctoCrono"));
+    let mut buf = [0u16; 1024];
+    let mut size = (buf.len() * 2) as u32;
+    unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, k.as_ptr(), v.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), buf.as_mut_ptr() as *mut _, &mut size) == 0
+    }
+}
+
+pub fn startup_set(on: bool) {
+    let (k, v) = (w(RUN_KEY), w("EctoCrono"));
+    unsafe {
+        if on {
+            let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
+            let data = w(&format!("\"{exe}\""));
+            RegSetKeyValueW(HKEY_CURRENT_USER, k.as_ptr(), v.as_ptr(), REG_SZ, data.as_ptr() as *const _, (data.len() * 2) as u32);
+        } else {
+            RegDeleteKeyValueW(HKEY_CURRENT_USER, k.as_ptr(), v.as_ptr());
+        }
+    }
+}
